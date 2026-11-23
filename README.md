@@ -62,3 +62,21 @@ Visit `http://127.0.0.1:8000/docs` to explore the API, or
 - `uv.lock` — locked dependency versions.
 
 This project is under development; its API and structure may change.
+
+## Creating posts through the API
+
+Use `POST /api/posts` to create a post. The JSON request body requires `title`,
+`content`, and `author`; the title must be 1–100 characters, the author 1–50
+characters, and the content non-empty. A successful request returns the created
+post with HTTP 201 and an automatically assigned ID:
+
+```json
+{
+  "title": "A new post",
+  "content": "Post content goes here.",
+  "author": "Your name"
+}
+```
+
+Created posts are kept in memory, so they are not persisted when the
+application stops or restarts. Invalid request bodies return HTTP 422.
