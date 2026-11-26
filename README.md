@@ -80,3 +80,15 @@ post with HTTP 201 and an automatically assigned ID:
 
 Created posts are kept in memory, so they are not persisted when the
 application stops or restarts. Invalid request bodies return HTTP 422.
+
+## Database and schema foundation
+
+The project now includes an initial SQLAlchemy setup for a local SQLite
+database (`blog.db`), with `User` and `Post` ORM models in `models.py`.
+`database.py` defines the database engine, declarative base, and session
+dependency. Pydantic request and response schemas for users and posts are
+defined in `schemas.py`; response schemas are configured to read ORM
+attributes.
+
+This is foundational work: the existing API routes still use in-memory sample
+posts and do not yet read from or write to the database.
