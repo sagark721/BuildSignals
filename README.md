@@ -24,12 +24,13 @@ agentic AI, software testing, and other technology topics.
   browser validation errors show a friendly message.
 - Interactive API documentation is available at `/docs`.
 
-The sample posts are stored in memory and are not persisted. User accounts and
-blog management are not yet implemented.
+The sample posts are stored in memory and are not persisted. User registration
+is available through the API, but login and blog management are not yet
+implemented.
 
 ## Planned functionality
 
-- Register and log in to a user account.
+- Log in to a user account.
 - Create, edit, and delete blog posts.
 
 ## Getting started
@@ -90,5 +91,27 @@ dependency. Pydantic request and response schemas for users and posts are
 defined in `schemas.py`; response schemas are configured to read ORM
 attributes.
 
-This is foundational work: the existing API routes still use in-memory sample
-posts and do not yet read from or write to the database.
+The user registration endpoint uses the SQLAlchemy session to store users in
+the local database. Blog post routes still use in-memory sample posts and do
+not yet read from or write to the database. Database tables are not created
+automatically at application startup, so the `users` table must already exist
+before user registration can succeed; a schema initialization or migration
+workflow is not yet provided.
+
+## Registering users through the API
+
+Use `POST /api/users` to register a user. The JSON request body requires a
+username and a valid email address:
+
+```json
+{
+  "username": "sagar",
+  "email": "sagar@example.com"
+}
+```
+
+A successful request returns HTTP 201 with the user's ID, username, email,
+profile image information, and default profile image path. Usernames and email
+addresses must be unique; a duplicate username or email returns HTTP 400.
+Invalid request bodies return HTTP 422. User records are stored in the local
+SQLite database, subject to the database table setup described above.

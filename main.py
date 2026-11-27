@@ -1,10 +1,18 @@
-from fastapi import FastAPI, Request, HTTPException, status
+from fastapi import FastAPI, Request, HTTPException, status, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from schemas import PostCreate,PostResponse
+from schemas import PostCreate,PostResponse, UserCreate, UserResponse
+from typing import Annotated
+from database import get_db, engine
+from sqlalchemy import Select
+from sqlalchemy.orm import Session
+import models
+
+
+
 
 app=FastAPI()
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -53,6 +61,42 @@ def post_page(request:Request, post_id:int):
 @app.get("/api/posts", response_model=list[PostResponse])
 def get_posts():
     return posts
+
+@app.post("/api/users",response_model=UserResponse,status_code=status.HTTP_201_CREATED)
+def create_user(user:UserCreate, db:Annotated[Session,Depends(get_db)]):
+    result=db.execute(
+        Select(models.User).where(models.User.username == user.username)
+    )
+
+    existing_user=result.scalars().first()
+
+    if existing_user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists")
+
+
+    result=db.execute(
+        Select(models.User).where(models.User.email==user.email)
+    )
+
+    existing_email=result.scalars().first()
+
+    if existing_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already exists"
+        )
+
+    new_user=models.User(
+        username=user.username,
+        email=user.email
+    )
+
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    return new_user
+
 
 @app.post("/api/posts",response_model=PostResponse,status_code=status.HTTP_201_CREATED)
 def create_post(post:PostCreate):
