@@ -4,17 +4,17 @@ from sqlalchemy.orm import DeclarativeBase,sessionmaker
 SQLALCHEMY_DATABASE_URL="sqlite:///./blog.db"
 
 engine=create_engine(
-    url=SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread":False}
+    SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False},
 
 )
 
-SessionLocal=sessionmaker(bind=engine, autoflush=False, autocommit=False)
+SessionLocal=sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 class Base(DeclarativeBase):
     pass
 
 
 def get_db():
-    with SessionLocal as db:
+    with SessionLocal() as db:
         yield db
