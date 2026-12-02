@@ -41,7 +41,14 @@ coverage.xml
 *.db
 *.sqlite
 *.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
 *.log
+
+# User-uploaded media (keep the empty folder so the app can start)
+media/profile_pics/*
+!media/profile_pics/.gitkeep
 
 # Editor and operating system files
 .idea/
