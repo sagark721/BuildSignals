@@ -7,10 +7,14 @@
 
 BuildSignals is a blog platform built with FastAPI. It serves a
 server-rendered website and a REST API from one application, backed by a
-relational database with SQLAlchemy 2.x and validated with Pydantic v2.
+relational database through async SQLAlchemy 2.x and validated with
+Pydantic v2.
 
 ## Features
 
+- **Async from end to end**: every route is an `async def` handler, and
+  database access goes through SQLAlchemy's `AsyncSession` on the
+  `aiosqlite` driver, so database calls don't block the event loop.
 - **REST API** with full CRUD for users and posts, including `PUT` for full
   replacement and `PATCH` for partial updates.
 - **Server-rendered pages** with Jinja2 and Bootstrap 5: a post feed, post
@@ -31,7 +35,7 @@ relational database with SQLAlchemy 2.x and validated with Pydantic v2.
 | Layer | Technology |
 | --- | --- |
 | Web framework | FastAPI |
-| ORM and database | SQLAlchemy 2.x (typed `Mapped` models), SQLite |
+| ORM and database | SQLAlchemy 2.x async (`AsyncSession`, typed `Mapped` models), SQLite via `aiosqlite` |
 | Validation and serialization | Pydantic v2 |
 | Templating and UI | Jinja2, Bootstrap 5.3 |
 | Tooling | uv (dependency management and lockfile), Python 3.12 |
@@ -116,7 +120,7 @@ Full request and response schemas are in the interactive docs at `/docs`.
 | `DELETE` | `/api/users/{user_id}` | Delete a user and their posts | `204` |
 | `POST` | `/api/posts` | Create a post | `201` |
 | `GET` | `/api/posts` | List all posts | `200` |
-| `GET` | `/api/post/{post_id}` | Get a post (note the singular `post`) | `200` |
+| `GET` | `/api/posts/{post_id}` | Get a post | `200` |
 | `PUT` | `/api/posts/{post_id}` | Replace a post's title, content, and author | `200` |
 | `PATCH` | `/api/posts/{post_id}` | Update a post's title and/or content | `200` |
 | `DELETE` | `/api/posts/{post_id}` | Delete a post | `204` |
@@ -155,7 +159,7 @@ shared layout template.
 ```text
 .
 ├── main.py              # App setup, API endpoints, page routes, error handlers
-├── database.py          # Engine, session factory, and get_db dependency
+├── database.py          # Async engine, async session factory, get_db dependency
 ├── models.py            # SQLAlchemy User and Post models
 ├── schemas.py           # Pydantic request and response schemas
 ├── templates/           # Jinja2 layout, page, and error templates
@@ -171,10 +175,21 @@ shared layout template.
   routes share the same models and database session dependency. The HTML
   routes are left out of the OpenAPI schema, so `/docs` shows only the API.
 - **Errors handled by path.** The app overrides FastAPI's HTTP and
-  validation exception handlers. A request whose path starts with `/api`
-  gets JSON. Any other request gets an error page that uses the site layout.
-- **Session per request.** `get_db` opens a session inside a context
-  manager, so every request closes its session, even when it fails.
+  validation exception handlers. A request whose path starts with `/api` is
+  passed to FastAPI's built-in handlers, so API clients get the standard
+  JSON error format. Any other request gets an error page that uses the site
+  layout.
+- **Async session per request.** `get_db` opens an `AsyncSession` inside an
+  `async with` block, so every request closes its session, even when it
+  fails. Sessions use `expire_on_commit=False`, so objects stay readable
+  after a commit without triggering another query.
+- **Lifespan-managed database.** A lifespan handler creates the tables at
+  startup with `run_sync(Base.metadata.create_all)` and disposes of the
+  engine's connection pool at shutdown.
+- **Explicit eager loading.** Async sessions can't lazy-load relationships,
+  so queries that return posts load the author up front with
+  `selectinload(Post.author)`, and writes refresh the `author` attribute
+  before returning. This also avoids one extra query per post on list pages.
 - **Computed fields in responses.** `image_path` is a model property, not a
   database column, and Pydantic reads it into the response with
   `from_attributes`.
@@ -193,10 +208,6 @@ BuildSignals is under active development. Current limitations:
 - List endpoints aren't paginated.
 - Profile pictures are referenced by filename. You can't upload them through
   the API.
-- Some error paths return `500` instead of the intended status code:
-  - `PATCH /api/users/{id}` with a duplicate email (should be `400`).
-  - `PATCH` or `DELETE /api/posts/{id}` for a post that doesn't exist (should
-    be `404`).
 
 Planned:
 
