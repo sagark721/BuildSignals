@@ -57,24 +57,16 @@ Clone the repository, then run these commands from the project root.
    uv sync --locked
    ```
 
-2. Create the media directory. The app mounts it at startup and won't start
-   without it.
-
-   ```bash
-   # macOS / Linux
-   mkdir -p media/profile_pics
-   ```
-
-   ```powershell
-   # Windows (PowerShell)
-   New-Item -ItemType Directory -Force -Path media\profile_pics
-   ```
-
-3. Start the development server:
+2. Start the development server:
 
    ```bash
    uv run fastapi dev main.py
    ```
+
+The app mounts `media/` at startup and won't start without it. The repository
+includes an empty `media/profile_pics/` folder (kept by a `.gitkeep` file), so a
+fresh clone already has it. If you delete it, recreate it with
+`mkdir -p media/profile_pics`.
 
 Then open:
 
@@ -109,7 +101,8 @@ The post now appears at <http://127.0.0.1:8000/> and on the author's page at
 
 ## API reference
 
-Full request and response schemas are in the interactive docs at `/docs`.
+Full request and response schemas are in the interactive docs at `/docs`,
+where the endpoints are grouped under the **Users** and **Posts** tags.
 
 | Method | Endpoint | Description | Success |
 | --- | --- | --- | --- |
@@ -128,14 +121,16 @@ Full request and response schemas are in the interactive docs at `/docs`.
 **Validation rules**
 
 - Username: 1–50 characters, unique.
-- Email: valid format, at most 120 characters, unique.
+- Email: valid format, unique. The 120-character limit is checked when a
+  user is created, but not yet on `PATCH`.
 - Image filename: 1–200 characters.
 - Post title: 1–100 characters. Post content: must not be empty.
 
 **Error responses**
 
 - `400`: duplicate username or email.
-- `404`: user or post not found.
+- `404`: user or post not found. Creating or replacing a post with a
+  `user_id` that doesn't exist also returns `404`.
 - `422`: invalid request body. The response includes field-level validation
   details.
 
@@ -158,13 +153,18 @@ shared layout template.
 
 ```text
 .
-├── main.py              # App setup, API endpoints, page routes, error handlers
+├── main.py              # App setup, router registration, page routes, error handlers
 ├── database.py          # Async engine, async session factory, get_db dependency
 ├── models.py            # SQLAlchemy User and Post models
 ├── schemas.py           # Pydantic request and response schemas
+├── routers/
+│   ├── __init__.py
+│   ├── users.py         # User API endpoints (mounted at /api/users)
+│   └── posts.py         # Post API endpoints (mounted at /api/posts)
 ├── templates/           # Jinja2 layout, page, and error templates
 ├── static/              # CSS, JS, icons, default avatar, web app manifest
-├── media/profile_pics/  # User-supplied profile pictures (not tracked in Git)
+├── media/profile_pics/  # User-supplied profile pictures (folder tracked, contents ignored)
+├── src/buidsignals/     # Package placeholder from uv init (not used by the app)
 ├── pyproject.toml       # Project metadata and dependencies
 └── uv.lock              # Locked dependency versions
 ```
@@ -174,6 +174,8 @@ shared layout template.
 - **One app, two interfaces.** The API routes (`/api/...`) and the HTML
   routes share the same models and database session dependency. The HTML
   routes are left out of the OpenAPI schema, so `/docs` shows only the API.
+- **Modular API routes.** User and post endpoints live in separate routers
+  under `routers/`; `main.py` mounts them at `/api/users` and `/api/posts`.
 - **Errors handled by path.** The app overrides FastAPI's HTTP and
   validation exception handlers. A request whose path starts with `/api` is
   passed to FastAPI's built-in handlers, so API clients get the standard
@@ -201,6 +203,8 @@ BuildSignals is under active development. Current limitations:
 - **No authentication or authorization yet.** Anyone can call every API
   endpoint, and responses include user email addresses. Don't deploy the app
   publicly in its current state.
+- Posts take the author's `user_id` in the request body. Once authentication
+  is added, the author will come from the logged-in user instead.
 - The Login, Register, Edit Post, and Delete Post buttons and the sidebar
   items don't do anything yet.
 - Schema changes need a manual database reset, because there are no
