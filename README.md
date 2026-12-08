@@ -19,6 +19,12 @@ Pydantic v2.
   replacement and `PATCH` for partial updates.
 - **Server-rendered pages** with Jinja2 and Bootstrap 5: a post feed, post
   detail pages, and per-author post pages.
+- **Create, edit, and delete posts from the browser**: a **New Post** modal in
+  the navbar, and **Edit Post** and **Delete Post** modals on the post page.
+  The pages call the REST API with `fetch` and show the result in success and
+  error modals.
+- **Newest posts first**: the feed, author pages, and the post list endpoints
+  are sorted by `date_posted`, newest first.
 - **Relational data model**: a one-to-many user–post relationship with
   cascading deletes, indexed foreign keys, and timezone-aware UTC timestamps.
 - **Request validation** with Pydantic v2, including email validation,
@@ -108,11 +114,11 @@ where the endpoints are grouped under the **Users** and **Posts** tags.
 | --- | --- | --- | --- |
 | `POST` | `/api/users` | Create a user | `201` |
 | `GET` | `/api/users/{user_id}` | Get a user | `200` |
-| `GET` | `/api/users/{user_id}/posts` | List a user's posts | `200` |
+| `GET` | `/api/users/{user_id}/posts` | List a user's posts, newest first | `200` |
 | `PATCH` | `/api/users/{user_id}` | Update username, email, or image filename | `200` |
 | `DELETE` | `/api/users/{user_id}` | Delete a user and their posts | `204` |
 | `POST` | `/api/posts` | Create a post | `201` |
-| `GET` | `/api/posts` | List all posts | `200` |
+| `GET` | `/api/posts` | List all posts, newest first | `200` |
 | `GET` | `/api/posts/{post_id}` | Get a post | `200` |
 | `PUT` | `/api/posts/{post_id}` | Replace a post's title, content, and author | `200` |
 | `PATCH` | `/api/posts/{post_id}` | Update a post's title and/or content | `200` |
@@ -142,12 +148,31 @@ the computed `image_path`.
 
 | Route | Page |
 | --- | --- |
-| `/`, `/posts` | Feed of all posts |
-| `/posts/{post_id}` | Single post |
-| `/users/{user_id}/posts` | All posts by one author |
+| `/`, `/posts` | Feed of all posts, newest first |
+| `/posts/{post_id}` | Single post, with Edit and Delete buttons |
+| `/users/{user_id}/posts` | All posts by one author, newest first |
 
-Unknown IDs render a styled 404 page. The navbar and footer come from a
-shared layout template.
+Unknown IDs render a styled 404 page. The navbar, footer, **New Post** modal,
+and the shared success and error modals come from the layout template.
+
+### Managing posts in the browser
+
+- **Create**: click **New Post** in the navbar, fill in the title and content,
+  and submit. The page sends `POST /api/posts` and reloads after the success
+  message is closed.
+- **Edit**: on a post page, click **Edit Post**. The modal is filled with the
+  current title and content, and saving sends `PATCH /api/posts/{post_id}`.
+- **Delete**: on a post page, click **Delete Post** and confirm. The page
+  sends `DELETE /api/posts/{post_id}` and goes back to the feed.
+
+API errors are shown in the error modal. `static/js/utils.js` holds the shared
+helpers: `getErrorMessage` turns a FastAPI `detail` (a string or a list of
+validation errors) into readable text, and `showModal` and `hideModal` wrap
+Bootstrap's modal API.
+
+Until authentication exists, new posts are always created as the user with ID
+`1`, and the Edit and Delete buttons only appear on that user's posts. Create
+that user first (see the usage example above).
 
 ## Project structure
 
@@ -163,6 +188,7 @@ shared layout template.
 │   └── posts.py         # Post API endpoints (mounted at /api/posts)
 ├── templates/           # Jinja2 layout, page, and error templates
 ├── static/              # CSS, JS, icons, default avatar, web app manifest
+│   └── js/utils.js      # Shared front-end helpers (API error messages, Bootstrap modals)
 ├── media/profile_pics/  # User-supplied profile pictures (folder tracked, contents ignored)
 ├── src/buidsignals/     # Package placeholder from uv init (not used by the app)
 ├── pyproject.toml       # Project metadata and dependencies
@@ -205,8 +231,11 @@ BuildSignals is under active development. Current limitations:
   publicly in its current state.
 - Posts take the author's `user_id` in the request body. Once authentication
   is added, the author will come from the logged-in user instead.
-- The Login, Register, Edit Post, and Delete Post buttons and the sidebar
-  items don't do anything yet.
+- The browser UI is hard-coded to user ID `1`: **New Post** always posts as
+  that user, and Edit and Delete are only shown on that user's posts. This is
+  a placeholder, not access control: the API itself still accepts edits and
+  deletes for any post.
+- The Login and Register buttons and the sidebar items don't do anything yet.
 - Schema changes need a manual database reset, because there are no
   migrations yet.
 - List endpoints aren't paginated.
