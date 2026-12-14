@@ -15,6 +15,18 @@ Pydantic v2.
 - **Async from end to end**: every route is an `async def` handler, and
   database access goes through SQLAlchemy's `AsyncSession` on the
   `aiosqlite` driver, so database calls don't block the event loop.
+- **User accounts and login**: registration with Argon2 password hashing
+  (`pwdlib`), and an OAuth2 password flow that issues signed JWT access
+  tokens (`PyJWT`). `GET /api/users/me` returns the logged-in user.
+- **Login and Register pages**: the navbar shows **Login** and **Register**
+  to visitors, and **New Post**, the username, and **Logout** once they
+  log in.
+- **Public and private user data**: public responses (such as a post's author)
+  leave out the email address; only the account owner's responses include it.
+- **Case-insensitive usernames and emails**: duplicates are detected regardless
+  of case, and emails are stored in lowercase.
+- **Settings from the environment**: the JWT secret and token settings are read
+  from a `.env` file with `pydantic-settings`.
 - **REST API** with full CRUD for users and posts, including `PUT` for full
   replacement and `PATCH` for partial updates.
 - **Server-rendered pages** with Jinja2 and Bootstrap 5: a post feed, post
@@ -28,7 +40,8 @@ Pydantic v2.
 - **Relational data model**: a one-to-many user–post relationship with
   cascading deletes, indexed foreign keys, and timezone-aware UTC timestamps.
 - **Request validation** with Pydantic v2, including email validation,
-  length limits, and uniqueness checks for usernames and emails.
+  length limits, a minimum password length, and uniqueness checks for
+  usernames and emails.
 - **Errors that match the client**: one set of exception handlers returns
   JSON for `/api` routes and a styled HTML error page for browser routes.
 - **Profile pictures**: custom images from `/media`, with a computed
@@ -42,7 +55,8 @@ Pydantic v2.
 | --- | --- |
 | Web framework | FastAPI |
 | ORM and database | SQLAlchemy 2.x async (`AsyncSession`, typed `Mapped` models), SQLite via `aiosqlite` |
-| Validation and serialization | Pydantic v2 |
+| Validation and serialization | Pydantic v2, pydantic-settings |
+| Authentication | OAuth2 password flow, JWT (PyJWT, HS256), Argon2 hashing (pwdlib) |
 | Templating and UI | Jinja2, Bootstrap 5.3 |
 | Tooling | uv (dependency management and lockfile), Python 3.12 |
 
@@ -63,7 +77,24 @@ Clone the repository, then run these commands from the project root.
    uv sync --locked
    ```
 
-2. Start the development server:
+2. Create a `.env` file in the project root with a secret key for signing
+   tokens:
+
+   ```bash
+   echo "SECRET_KEY=$(python -c 'import secrets; print(secrets.token_hex(32))')" > .env
+   ```
+
+   The app won't start without `SECRET_KEY`. Optional settings:
+
+   | Variable | Default | Purpose |
+   | --- | --- | --- |
+   | `SECRET_KEY` | (required) | Key used to sign JWTs |
+   | `ALGORITHM` | `HS256` | JWT signing algorithm |
+   | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Token lifetime in minutes |
+
+   `.env` is listed in `.gitignore`. Don't commit it.
+
+3. Start the development server:
 
    ```bash
    uv run fastapi dev main.py
@@ -80,19 +111,43 @@ Then open:
 - API docs: <http://127.0.0.1:8000/docs> or <http://127.0.0.1:8000/redoc>
 
 The SQLite database (`blog.db`) and its tables are created on first startup,
-and a new database has no data. To try the site, create a user and a post
-through `/docs`. Bootstrap and Google Fonts are loaded from CDNs, so the
+and a new database has no data. To try the site, register an account at
+`/register`, then log in at `/login`.
+
+> **Upgrading from an earlier version:** the `users` table now has a required
+> `password_hash` column. Because there are no migrations yet, delete
+> `blog.db` and restart the app to recreate the tables. This deletes all
+> existing data. Bootstrap and Google Fonts are loaded from CDNs, so the
 pages need an internet connection to display correctly.
 
 ## Usage example
 
-Create a user:
+Create a user (passwords must be at least 8 characters):
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/users \
   -H "Content-Type: application/json" \
-  -d '{"username": "jane", "email": "jane@example.com"}'
+  -d '{"username": "jane", "email": "jane@example.com", "password": "s3cretpass"}'
 ```
+
+Log in to get an access token. The endpoint takes form data, and the
+`username` field holds the **email address**:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/users/token \
+  -d "username=jane@example.com&password=s3cretpass"
+```
+
+The response is `{"access_token": "<token>", "token_type": "bearer"}`. Send the
+token in the `Authorization` header to get the logged-in user:
+
+```bash
+curl http://127.0.0.1:8000/api/users/me \
+  -H "Authorization: Bearer <token>"
+```
+
+In `/docs`, click **Authorize** and enter the email and password to try the
+protected endpoint.
 
 Create a post with the returned user ID:
 
@@ -112,8 +167,10 @@ where the endpoints are grouped under the **Users** and **Posts** tags.
 
 | Method | Endpoint | Description | Success |
 | --- | --- | --- | --- |
-| `POST` | `/api/users` | Create a user | `201` |
-| `GET` | `/api/users/{user_id}` | Get a user | `200` |
+| `POST` | `/api/users` | Create a user (register) | `201` |
+| `POST` | `/api/users/token` | Log in with email and password (form data); returns a bearer token | `200` |
+| `GET` | `/api/users/me` | Get the logged-in user (requires `Authorization: Bearer <token>`) | `200` |
+| `GET` | `/api/users/{user_id}` | Get a user's public profile (no email) | `200` |
 | `GET` | `/api/users/{user_id}/posts` | List a user's posts, newest first | `200` |
 | `PATCH` | `/api/users/{user_id}` | Update username, email, or image filename | `200` |
 | `DELETE` | `/api/users/{user_id}` | Delete a user and their posts | `204` |
@@ -126,8 +183,9 @@ where the endpoints are grouped under the **Users** and **Posts** tags.
 
 **Validation rules**
 
-- Username: 1–50 characters, unique.
-- Email: valid format, unique. The 120-character limit is checked when a
+- Username: 1–50 characters, unique (case-insensitive).
+- Email: valid format, unique (case-insensitive), stored in lowercase.
+- Password: at least 8 characters. Only an Argon2 hash is stored. The 120-character limit is checked when a
   user is created, but not yet on `PATCH`.
 - Image filename: 1–200 characters.
 - Post title: 1–100 characters. Post content: must not be empty.
@@ -135,14 +193,20 @@ where the endpoints are grouped under the **Users** and **Posts** tags.
 **Error responses**
 
 - `400`: duplicate username or email.
+- `401`: wrong email or password at login (the message doesn't say which),
+  or a missing, invalid, or expired token on `/api/users/me`.
 - `404`: user or post not found. Creating or replacing a post with a
   `user_id` that doesn't exist also returns `404`.
 - `422`: invalid request body. The response includes field-level validation
   details.
 
-API errors return JSON with a `detail` field. Post responses include the
-nested author, and user responses include both the stored `image_file` and
-the computed `image_path`.
+API errors return JSON with a `detail` field. User responses come in two
+shapes:
+
+- `UserPublic` (`id`, `username`, `image_file`, `image_path`): returned by
+  `GET /api/users/{user_id}` and nested as the author in post responses.
+- `UserPrivate` (`UserPublic` plus `email`): returned when creating or updating
+  a user, and by `/api/users/me`.
 
 ## Web pages
 
@@ -151,9 +215,23 @@ the computed `image_path`.
 | `/`, `/posts` | Feed of all posts, newest first |
 | `/posts/{post_id}` | Single post, with Edit and Delete buttons |
 | `/users/{user_id}/posts` | All posts by one author, newest first |
+| `/login` | Login form |
+| `/register` | Registration form, with a password confirmation check |
 
 Unknown IDs render a styled 404 page. The navbar, footer, **New Post** modal,
 and the shared success and error modals come from the layout template.
+
+### Accounts in the browser
+
+- **Register**: `/register` sends `POST /api/users` as JSON, then sends you to
+  the login page.
+- **Log in**: `/login` sends the form to `POST /api/users/token` and stores the
+  returned token in `localStorage` under `access_token`.
+- **Navbar state**: on every page, `static/js/auth.js` calls `/api/users/me`
+  with the stored token. If it succeeds, the navbar shows **New Post**, the
+  username, and **Logout**. If the token is missing or rejected, the token
+  is removed and the navbar shows **Login** and **Register**.
+- **Log out**: **Logout** deletes the token and returns to the home page.
 
 ### Managing posts in the browser
 
@@ -170,9 +248,9 @@ helpers: `getErrorMessage` turns a FastAPI `detail` (a string or a list of
 validation errors) into readable text, and `showModal` and `hideModal` wrap
 Bootstrap's modal API.
 
-Until authentication exists, new posts are always created as the user with ID
-`1`, and the Edit and Delete buttons only appear on that user's posts. Create
-that user first (see the usage example above).
+Post endpoints don't use the login token yet: new posts are still created as
+the user with ID `1`, and the Edit and Delete buttons only appear on that
+user's posts. Register that user first.
 
 ## Project structure
 
@@ -181,14 +259,18 @@ that user first (see the usage example above).
 ├── main.py              # App setup, router registration, page routes, error handlers
 ├── database.py          # Async engine, async session factory, get_db dependency
 ├── models.py            # SQLAlchemy User and Post models
-├── schemas.py           # Pydantic request and response schemas
+├── schemas.py           # Pydantic request and response schemas (incl. Token)
+├── auth.py              # Password hashing, JWT creation/verification, OAuth2 scheme
+├── config.py            # Settings loaded from .env (secret key, algorithm, token expiry)
 ├── routers/
 │   ├── __init__.py
 │   ├── users.py         # User API endpoints (mounted at /api/users)
 │   └── posts.py         # Post API endpoints (mounted at /api/posts)
 ├── templates/           # Jinja2 layout, page, and error templates
 ├── static/              # CSS, JS, icons, default avatar, web app manifest
-│   └── js/utils.js      # Shared front-end helpers (API error messages, Bootstrap modals)
+│   └── js/
+│       ├── utils.js     # Shared front-end helpers (API error messages, Bootstrap modals)
+│       └── auth.js      # Token storage, current-user lookup, logout
 ├── media/profile_pics/  # User-supplied profile pictures (folder tracked, contents ignored)
 ├── src/buidsignals/     # Package placeholder from uv init (not used by the app)
 ├── pyproject.toml       # Project metadata and dependencies
@@ -218,6 +300,14 @@ that user first (see the usage example above).
   so queries that return posts load the author up front with
   `selectinload(Post.author)`, and writes refresh the `author` attribute
   before returning. This also avoids one extra query per post on list pages.
+- **Stateless JWT authentication.** `POST /api/users/token` uses FastAPI's
+  `OAuth2PasswordRequestForm` and treats its `username` field as the email.
+  Tokens carry the user ID in `sub` and an `exp` expiry; verification requires
+  both claims. Login returns the same error for an unknown email and a wrong
+  password, so it doesn't reveal which accounts exist.
+- **Configuration through `pydantic-settings`.** `config.py` reads `.env` once
+  at import, and the secret is a `SecretStr`, so it isn't printed in logs or
+  reprs by accident.
 - **Computed fields in responses.** `image_path` is a model property, not a
   database column, and Pydantic reads it into the response with
   `from_attributes`.
@@ -226,16 +316,19 @@ that user first (see the usage example above).
 
 BuildSignals is under active development. Current limitations:
 
-- **No authentication or authorization yet.** Anyone can call every API
-  endpoint, and responses include user email addresses. Don't deploy the app
-  publicly in its current state.
-- Posts take the author's `user_id` in the request body. Once authentication
-  is added, the author will come from the logged-in user instead.
+- **Authentication exists, authorization doesn't yet.** Users can register and
+  log in, but only `/api/users/me` checks the token. Anyone can still update or
+  delete any user or post through the API. Don't deploy the app publicly in
+  its current state.
+- Posts take the author's `user_id` in the request body. The next step is to
+  take the author from the logged-in user instead.
 - The browser UI is hard-coded to user ID `1`: **New Post** always posts as
   that user, and Edit and Delete are only shown on that user's posts. This is
-  a placeholder, not access control: the API itself still accepts edits and
-  deletes for any post.
-- The Login and Register buttons and the sidebar items don't do anything yet.
+  a placeholder, not access control.
+- Tokens are stored in `localStorage`, and there are no refresh tokens: users
+  log in again after the token expires (30 minutes by default).
+- Users can't change their password yet.
+- The sidebar items don't do anything yet.
 - Schema changes need a manual database reset, because there are no
   migrations yet.
 - List endpoints aren't paginated.
@@ -244,8 +337,9 @@ BuildSignals is under active development. Current limitations:
 
 Planned:
 
-- [ ] User authentication (OAuth2 password flow with JWT) and author-only
-      edit and delete
+- [x] User registration and login (OAuth2 password flow with JWT)
+- [ ] Protect write endpoints and allow only the author to edit or delete
+- [ ] Password change
 - [ ] Automated test suite with pytest and `TestClient`
 - [ ] Database migrations with Alembic
 - [ ] Pagination for list endpoints

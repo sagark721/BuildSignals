@@ -17,6 +17,9 @@ wheels/
 *.egg
 .eggs/
 
+# dotenv #
+.env
+
 # Virtual environments
 .venv/
 venv/
