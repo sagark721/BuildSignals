@@ -18,9 +18,13 @@ Pydantic v2.
 - **User accounts and login**: registration with Argon2 password hashing
   (`pwdlib`), and an OAuth2 password flow that issues signed JWT access
   tokens (`PyJWT`). `GET /api/users/me` returns the logged-in user.
-- **Login and Register pages**: the navbar shows **Login** and **Register**
-  to visitors, and **New Post**, the username, and **Logout** once they
-  log in.
+- **Owner-only writes**: creating a post requires a login token, and the post's
+  author is taken from that token. Only a post's author can edit or delete it,
+  and only the account owner can update or delete their account.
+- **Login, Register, and Account pages**: the navbar shows **Login** and
+  **Register** to visitors, and **New Post** and an account button (labelled
+  with the username) once they log in. The **Account** page lets users edit
+  their username and email, log out, and delete their account.
 - **Public and private user data**: public responses (such as a post's author)
   leave out the email address; only the account owner's responses include it.
 - **Case-insensitive usernames and emails**: duplicates are detected regardless
@@ -32,9 +36,9 @@ Pydantic v2.
 - **Server-rendered pages** with Jinja2 and Bootstrap 5: a post feed, post
   detail pages, and per-author post pages.
 - **Create, edit, and delete posts from the browser**: a **New Post** modal in
-  the navbar, and **Edit Post** and **Delete Post** modals on the post page.
-  The pages call the REST API with `fetch` and show the result in success and
-  error modals.
+  the navbar, and **Edit Post** and **Delete Post** modals on the post page,
+  shown only to the post's author. The pages call the REST API with `fetch`,
+  send the stored token, and show the result in success and error modals.
 - **Newest posts first**: the feed, author pages, and the post list endpoints
   are sorted by `date_posted`, newest first.
 - **Relational data model**: a one-to-many user–post relationship with
@@ -117,8 +121,10 @@ and a new database has no data. To try the site, register an account at
 > **Upgrading from an earlier version:** the `users` table now has a required
 > `password_hash` column. Because there are no migrations yet, delete
 > `blog.db` and restart the app to recreate the tables. This deletes all
-> existing data. Bootstrap and Google Fonts are loaded from CDNs, so the
-pages need an internet connection to display correctly.
+> existing data.
+
+Bootstrap and Google Fonts are loaded from CDNs, so the pages need an
+internet connection to display correctly.
 
 ## Usage example
 
@@ -147,39 +153,45 @@ curl http://127.0.0.1:8000/api/users/me \
 ```
 
 In `/docs`, click **Authorize** and enter the email and password to try the
-protected endpoint.
+protected endpoints.
 
-Create a post with the returned user ID:
+Create a post with the same token. The author is the logged-in user, so the
+body has no `user_id`:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/posts \
   -H "Content-Type: application/json" \
-  -d '{"title": "Hello, BuildSignals", "content": "My first post.", "user_id": 1}'
+  -H "Authorization: Bearer <token>" \
+  -d '{"title": "Hello, BuildSignals", "content": "My first post."}'
 ```
 
 The post now appears at <http://127.0.0.1:8000/> and on the author's page at
-`/users/1/posts`.
+`/users/<your user id>/posts`.
 
 ## API reference
 
 Full request and response schemas are in the interactive docs at `/docs`,
 where the endpoints are grouped under the **Users** and **Posts** tags.
 
-| Method | Endpoint | Description | Success |
-| --- | --- | --- | --- |
-| `POST` | `/api/users` | Create a user (register) | `201` |
-| `POST` | `/api/users/token` | Log in with email and password (form data); returns a bearer token | `200` |
-| `GET` | `/api/users/me` | Get the logged-in user (requires `Authorization: Bearer <token>`) | `200` |
-| `GET` | `/api/users/{user_id}` | Get a user's public profile (no email) | `200` |
-| `GET` | `/api/users/{user_id}/posts` | List a user's posts, newest first | `200` |
-| `PATCH` | `/api/users/{user_id}` | Update username, email, or image filename | `200` |
-| `DELETE` | `/api/users/{user_id}` | Delete a user and their posts | `204` |
-| `POST` | `/api/posts` | Create a post | `201` |
-| `GET` | `/api/posts` | List all posts, newest first | `200` |
-| `GET` | `/api/posts/{post_id}` | Get a post | `200` |
-| `PUT` | `/api/posts/{post_id}` | Replace a post's title, content, and author | `200` |
-| `PATCH` | `/api/posts/{post_id}` | Update a post's title and/or content | `200` |
-| `DELETE` | `/api/posts/{post_id}` | Delete a post | `204` |
+**Auth** column: *Token* means the request needs an
+`Authorization: Bearer <token>` header. *Owner* means it also has to come from
+the account owner or the post's author.
+
+| Method | Endpoint | Description | Auth | Success |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/users` | Create a user (register) | None | `201` |
+| `POST` | `/api/users/token` | Log in with email and password (form data); returns a bearer token | None | `200` |
+| `GET` | `/api/users/me` | Get the logged-in user | Token | `200` |
+| `GET` | `/api/users/{user_id}` | Get a user's public profile (no email) | None | `200` |
+| `GET` | `/api/users/{user_id}/posts` | List a user's posts, newest first | None | `200` |
+| `PATCH` | `/api/users/{user_id}` | Update username, email, or image filename | Owner | `200` |
+| `DELETE` | `/api/users/{user_id}` | Delete a user and their posts | Owner | `204` |
+| `POST` | `/api/posts` | Create a post as the logged-in user | Token | `201` |
+| `GET` | `/api/posts` | List all posts, newest first | None | `200` |
+| `GET` | `/api/posts/{post_id}` | Get a post | None | `200` |
+| `PUT` | `/api/posts/{post_id}` | Replace a post's title and content | Owner | `200` |
+| `PATCH` | `/api/posts/{post_id}` | Update a post's title and/or content | Owner | `200` |
+| `DELETE` | `/api/posts/{post_id}` | Delete a post | Owner | `204` |
 
 **Validation rules**
 
@@ -194,9 +206,11 @@ where the endpoints are grouped under the **Users** and **Posts** tags.
 
 - `400`: duplicate username or email.
 - `401`: wrong email or password at login (the message doesn't say which),
-  or a missing, invalid, or expired token on `/api/users/me`.
-- `404`: user or post not found. Creating or replacing a post with a
-  `user_id` that doesn't exist also returns `404`.
+  or a missing, invalid, or expired token on an endpoint that needs one. A
+  token for a user that has since been deleted also returns `401`.
+- `403`: a valid token, but for someone other than the post's author or the
+  account owner.
+- `404`: user or post not found.
 - `422`: invalid request body. The response includes field-level validation
   details.
 
@@ -213,10 +227,11 @@ shapes:
 | Route | Page |
 | --- | --- |
 | `/`, `/posts` | Feed of all posts, newest first |
-| `/posts/{post_id}` | Single post, with Edit and Delete buttons |
+| `/posts/{post_id}` | Single post, with Edit and Delete buttons for its author |
 | `/users/{user_id}/posts` | All posts by one author, newest first |
 | `/login` | Login form |
 | `/register` | Registration form, with a password confirmation check |
+| `/account` | Account settings: edit profile, log out, delete account |
 
 Unknown IDs render a styled 404 page. The navbar, footer, **New Post** modal,
 and the shared success and error modals come from the layout template.
@@ -228,29 +243,41 @@ and the shared success and error modals come from the layout template.
 - **Log in**: `/login` sends the form to `POST /api/users/token` and stores the
   returned token in `localStorage` under `access_token`.
 - **Navbar state**: on every page, `static/js/auth.js` calls `/api/users/me`
-  with the stored token. If it succeeds, the navbar shows **New Post**, the
-  username, and **Logout**. If the token is missing or rejected, the token
-  is removed and the navbar shows **Login** and **Register**.
-- **Log out**: **Logout** deletes the token and returns to the home page.
+  with the stored token. If it succeeds, the navbar shows **New Post** and a
+  button with the username that links to `/account`. If the token is missing
+  or rejected, the token is removed and the navbar shows **Login** and
+  **Register**.
+- **Account page**: `/account` sends visitors who aren't logged in to
+  `/login`. Logged-in users see their avatar, username, and email, and can:
+  - update their username and email (`PATCH /api/users/{user_id}`),
+  - log out, which deletes the token and returns to the home page,
+  - delete their account and all their posts after a confirmation modal
+    (`DELETE /api/users/{user_id}`).
+
+  The profile picture upload and password change sections are disabled
+  placeholders for now.
 
 ### Managing posts in the browser
 
 - **Create**: click **New Post** in the navbar, fill in the title and content,
-  and submit. The page sends `POST /api/posts` and reloads after the success
-  message is closed.
-- **Edit**: on a post page, click **Edit Post**. The modal is filled with the
-  current title and content, and saving sends `PATCH /api/posts/{post_id}`.
-- **Delete**: on a post page, click **Delete Post** and confirm. The page
+  and submit. The page sends `POST /api/posts` with the stored token, and
+  reloads after the success message is closed. The post is created as the
+  logged-in user.
+- **Edit**: on a post you wrote, click **Edit Post**. The modal is filled with
+  the current title and content, and saving sends `PATCH /api/posts/{post_id}`.
+- **Delete**: on a post you wrote, click **Delete Post** and confirm. The page
   sends `DELETE /api/posts/{post_id}` and goes back to the feed.
 
-API errors are shown in the error modal. `static/js/utils.js` holds the shared
-helpers: `getErrorMessage` turns a FastAPI `detail` (a string or a list of
-validation errors) into readable text, and `showModal` and `hideModal` wrap
-Bootstrap's modal API.
+The post page compares the logged-in user's ID with the post's author and
+shows **Edit Post** and **Delete Post** only to the author. This only hides
+the buttons; the API enforces the same rule and returns `403` to anyone else.
 
-Post endpoints don't use the login token yet: new posts are still created as
-the user with ID `1`, and the Edit and Delete buttons only appear on that
-user's posts. Register that user first.
+Every write sends the token in the `Authorization` header. If there is no
+token, or the API returns `401`, the page sends you to `/login`. A `403` is
+shown as a "not authorized" message, and other API errors appear in the error
+modal. `static/js/utils.js` holds the shared helpers: `getErrorMessage` turns
+a FastAPI `detail` (a string or a list of validation errors) into readable
+text, and `showModal` and `hideModal` wrap Bootstrap's modal API.
 
 ## Project structure
 
@@ -260,7 +287,7 @@ user's posts. Register that user first.
 ├── database.py          # Async engine, async session factory, get_db dependency
 ├── models.py            # SQLAlchemy User and Post models
 ├── schemas.py           # Pydantic request and response schemas (incl. Token)
-├── auth.py              # Password hashing, JWT creation/verification, OAuth2 scheme
+├── auth.py              # Password hashing, JWT creation/verification, CurrentUser dependency
 ├── config.py            # Settings loaded from .env (secret key, algorithm, token expiry)
 ├── routers/
 │   ├── __init__.py
@@ -270,7 +297,7 @@ user's posts. Register that user first.
 ├── static/              # CSS, JS, icons, default avatar, web app manifest
 │   └── js/
 │       ├── utils.js     # Shared front-end helpers (API error messages, Bootstrap modals)
-│       └── auth.js      # Token storage, current-user lookup, logout
+│       └── auth.js      # Token storage, cached current-user lookup, logout
 ├── media/profile_pics/  # User-supplied profile pictures (folder tracked, contents ignored)
 ├── src/buidsignals/     # Package placeholder from uv init (not used by the app)
 ├── pyproject.toml       # Project metadata and dependencies
@@ -305,6 +332,12 @@ user's posts. Register that user first.
   Tokens carry the user ID in `sub` and an `exp` expiry; verification requires
   both claims. Login returns the same error for an unknown email and a wrong
   password, so it doesn't reveal which accounts exist.
+- **One reusable auth dependency.** `auth.get_current_user` reads the bearer
+  token, verifies it, and loads the user from the database, returning `401`
+  if any step fails. Endpoints declare a `current_user: CurrentUser` parameter
+  (an `Annotated` alias for that dependency) and then compare
+  `current_user.id` with the post's `user_id` or the path's `user_id`,
+  returning `403` when they differ.
 - **Configuration through `pydantic-settings`.** `config.py` reads `.env` once
   at import, and the secret is a `SecretStr`, so it isn't printed in logs or
   reprs by accident.
@@ -316,18 +349,10 @@ user's posts. Register that user first.
 
 BuildSignals is under active development. Current limitations:
 
-- **Authentication exists, authorization doesn't yet.** Users can register and
-  log in, but only `/api/users/me` checks the token. Anyone can still update or
-  delete any user or post through the API. Don't deploy the app publicly in
-  its current state.
-- Posts take the author's `user_id` in the request body. The next step is to
-  take the author from the logged-in user instead.
-- The browser UI is hard-coded to user ID `1`: **New Post** always posts as
-  that user, and Edit and Delete are only shown on that user's posts. This is
-  a placeholder, not access control.
 - Tokens are stored in `localStorage`, and there are no refresh tokens: users
   log in again after the token expires (30 minutes by default).
-- Users can't change their password yet.
+- Users can't change their password or upload a profile picture yet; those
+  sections of the Account page are disabled.
 - The sidebar items don't do anything yet.
 - Schema changes need a manual database reset, because there are no
   migrations yet.
@@ -338,7 +363,8 @@ BuildSignals is under active development. Current limitations:
 Planned:
 
 - [x] User registration and login (OAuth2 password flow with JWT)
-- [ ] Protect write endpoints and allow only the author to edit or delete
+- [x] Protect write endpoints and allow only the author to edit or delete
+- [x] Account page for editing the profile, logging out, and deleting the account
 - [ ] Password change
 - [ ] Automated test suite with pytest and `TestClient`
 - [ ] Database migrations with Alembic
