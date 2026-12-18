@@ -1,7 +1,7 @@
 {
-  "name": "FastAPI Blog",
-  "short_name": "FastAPI Blog",
-  "description": "FastAPI Tutorial",
+  "name": "BuildSignals",
+  "short_name": "BuildSignals",
+  "description": "BuildSignals: a blog platform built with FastAPI",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
